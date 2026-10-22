@@ -1417,7 +1417,6 @@ impl NormalRpnFn {
     fn generate(self) -> TokenStream {
         vec![
             self.generate_fn_trait(),
-            self.generate_dummy_fn_trait_impl(),
             self.generate_real_fn_trait_impl(),
             self.generate_evaluator(),
             self.generate_constructor(),
@@ -1440,31 +1439,6 @@ impl NormalRpnFn {
                     extra: &mut crate::RpnFnCallExtra<'_>,
                     metadata: &(dyn std::any::Any + Send),
                 ) -> tidb_query_common::Result<tidb_query_datatype::codec::data_type::VectorValue>;
-            }
-        }
-    }
-
-    fn generate_dummy_fn_trait_impl(&self) -> TokenStream {
-        let mut generics = self.item_fn.sig.generics.clone();
-        generics
-            .params
-            .push(parse_str("D_: crate::function::ArgDef").unwrap());
-        let fn_trait_ident = &self.fn_trait_ident;
-        let tp_ident = Ident::new("D_", Span::call_site());
-        let (_, ty_generics, _) = self.item_fn.sig.generics.split_for_impl();
-        let (impl_generics, _, where_clause) = generics.split_for_impl();
-        quote! {
-            impl #impl_generics #fn_trait_ident #ty_generics for #tp_ident #where_clause {
-                default fn eval(
-                    self,
-                    ctx: &mut tidb_query_datatype::expr::EvalContext,
-                    output_rows: usize,
-                    args: &[crate::RpnStackNode<'_>],
-                    extra: &mut crate::RpnFnCallExtra<'_>,
-                    metadata: &(dyn std::any::Any + Send),
-                ) -> tidb_query_common::Result<tidb_query_datatype::codec::data_type::VectorValue> {
-                    unreachable!()
-                }
             }
         }
     }
@@ -1633,7 +1607,7 @@ impl NormalRpnFn {
 
         quote! {
             impl #impl_generics #fn_trait_ident #ty_generics for #tp #where_clause {
-                default fn eval(
+                fn eval(
                     self,
                     ctx: &mut tidb_query_datatype::expr::EvalContext,
                     output_rows: usize,
@@ -1654,15 +1628,21 @@ impl NormalRpnFn {
     }
 
     fn generate_evaluator(&self) -> TokenStream {
+        // The evaluator is implemented for every concrete
+        // `ArgDef` type `D_` that implements the per-function trait (i.e. only
+        // the type-correct argument lists), instead of for `impl ArgDef` +
+        // specialization.
         let generics = self.item_fn.sig.generics.clone();
+        let fn_trait_ident = &self.fn_trait_ident;
+        let (impl_generics, ty_generics, where_clause) = generics.split_for_impl();
         let mut impl_evaluator_generics = self.item_fn.sig.generics.clone();
         impl_evaluator_generics.params.push(parse_quote! { 'arg_ });
-        let (impl_generics, ty_generics, where_clause) = generics.split_for_impl();
+        impl_evaluator_generics
+            .params
+            .push(parse_quote! { D_: crate::function::ArgDef + #fn_trait_ident #ty_generics });
         let (impl_eval_generics, ..) = impl_evaluator_generics.split_for_impl();
 
         let evaluator_ident = &self.evaluator_ident;
-        let fn_trait_ident = &self.fn_trait_ident;
-        let ty_generics_turbofish = ty_generics.as_turbofish();
         let generic_types = generics.type_params().map(|type_param| &type_param.ident);
 
         quote! {
@@ -1670,19 +1650,19 @@ impl NormalRpnFn {
                 std::marker::PhantomData <(#(#generic_types),*)>
             ) #where_clause ;
 
-            impl #impl_eval_generics crate::function::Evaluator <'arg_>
+            impl #impl_eval_generics crate::function::Evaluator <'arg_, D_>
                 for #evaluator_ident #ty_generics #where_clause {
                 #[inline]
                 fn eval(
                     self,
-                    def: impl crate::function::ArgDef,
+                    def: D_,
                     ctx: &mut tidb_query_datatype::expr::EvalContext,
                     output_rows: usize,
-                    args: &[crate::RpnStackNode<'_>],
+                    args: &'arg_ [crate::RpnStackNode<'arg_>],
                     extra: &mut crate::RpnFnCallExtra<'_>,
                     metadata: &(dyn std::any::Any + Send),
                 ) -> tidb_query_common::Result<tidb_query_datatype::codec::data_type::VectorValue> {
-                    #fn_trait_ident #ty_generics_turbofish::eval(def, ctx, output_rows, args, extra, metadata)
+                    <D_ as #fn_trait_ident #ty_generics>::eval(def, ctx, output_rows, args, extra, metadata)
                 }
             }
         }
@@ -1809,29 +1789,6 @@ mod tests_normal {
     }
 
     #[test]
-    fn test_no_generic_generate_dummy_fn_trait_impl() {
-        let gen = no_generic_fn();
-        let expected: TokenStream = quote! {
-            impl<D_: crate::function::ArgDef> Foo_Fn for D_ {
-                default fn eval(
-                    self,
-                    ctx: &mut tidb_query_datatype::expr::EvalContext,
-                    output_rows: usize,
-                    args: &[crate::RpnStackNode<'_>],
-                    extra: &mut crate::RpnFnCallExtra<'_>,
-                    metadata: &(dyn std::any::Any + Send),
-                ) -> tidb_query_common::Result<tidb_query_datatype::codec::data_type::VectorValue> {
-                    unreachable!()
-                }
-            }
-        };
-        assert_eq!(
-            expected.to_string(),
-            gen.generate_dummy_fn_trait_impl().to_string()
-        );
-    }
-
-    #[test]
     fn test_no_generic_generate_real_fn_trait_impl() {
         let gen = no_generic_fn();
         let expected: TokenStream = quote! {
@@ -1841,7 +1798,7 @@ mod tests_normal {
                 Arg0_: crate::function::RpnFnArg<Type = Option<&'arg_ Int> >
             > Foo_Fn for crate::function::Arg<Arg0_, crate::function::Arg<Arg1_, crate::function::Null> >
             {
-                default fn eval(
+                fn eval(
                     self,
                     ctx: &mut tidb_query_datatype::expr::EvalContext,
                     output_rows: usize,
@@ -1871,18 +1828,18 @@ mod tests_normal {
         let gen = no_generic_fn();
         let expected: TokenStream = quote! {
             pub struct Foo_Evaluator(std::marker::PhantomData<()>);
-            impl<'arg_> crate::function::Evaluator<'arg_> for Foo_Evaluator {
+            impl<'arg_, D_: crate::function::ArgDef + Foo_Fn> crate::function::Evaluator<'arg_, D_> for Foo_Evaluator {
                 #[inline]
                 fn eval(
                     self,
-                    def: impl crate::function::ArgDef,
+                    def: D_,
                     ctx: &mut tidb_query_datatype::expr::EvalContext,
                     output_rows: usize,
-                    args: &[crate::RpnStackNode<'_>],
+                    args: &'arg_ [crate::RpnStackNode<'arg_>],
                     extra: &mut crate::RpnFnCallExtra<'_>,
                     metadata: &(dyn std::any::Any + Send),
                 ) -> tidb_query_common::Result<tidb_query_datatype::codec::data_type::VectorValue> {
-                    Foo_Fn::eval(def, ctx, output_rows, args, extra, metadata)
+                    <D_ as Foo_Fn>::eval(def, ctx, output_rows, args, extra, metadata)
                 }
             }
         };
@@ -1974,32 +1931,6 @@ mod tests_normal {
     }
 
     #[test]
-    fn test_generic_generate_dummy_fn_trait_impl() {
-        let gen = generic_fn();
-        let expected: TokenStream = quote! {
-            impl<A: M, B, D_: crate::function::ArgDef> Foo_Fn<A, B> for D_
-            where
-                B: N<A>
-            {
-                default fn eval(
-                    self,
-                    ctx: &mut tidb_query_datatype::expr::EvalContext,
-                    output_rows: usize,
-                    args: &[crate::RpnStackNode<'_>],
-                    extra: &mut crate::RpnFnCallExtra<'_>,
-                    metadata: &(dyn std::any::Any + Send),
-                ) -> tidb_query_common::Result<tidb_query_datatype::codec::data_type::VectorValue> {
-                    unreachable!()
-                }
-            }
-        };
-        assert_eq!(
-            expected.to_string(),
-            gen.generate_dummy_fn_trait_impl().to_string()
-        );
-    }
-
-    #[test]
     fn test_generic_generate_real_fn_trait_impl() {
         let gen = generic_fn();
         let expected: TokenStream = quote! {
@@ -2008,7 +1939,7 @@ mod tests_normal {
             where
                 B: N<A>
             {
-                default fn eval(
+                fn eval(
                     self,
                     ctx: &mut tidb_query_datatype::expr::EvalContext,
                     output_rows: usize,
@@ -2039,21 +1970,21 @@ mod tests_normal {
             pub struct Foo_Evaluator<A: M, B>(std::marker::PhantomData<(A, B)>)
             where
                 B: N<A>;
-            impl<'arg_, A: M, B, > crate::function::Evaluator<'arg_> for Foo_Evaluator<A, B>
+            impl<'arg_, A: M, B, D_: crate::function::ArgDef + Foo_Fn<A, B> > crate::function::Evaluator<'arg_, D_> for Foo_Evaluator<A, B>
             where
                 B: N<A>
             {
                 #[inline]
                 fn eval(
                     self,
-                    def: impl crate::function::ArgDef,
+                    def: D_,
                     ctx: &mut tidb_query_datatype::expr::EvalContext,
                     output_rows: usize,
-                    args: &[crate::RpnStackNode<'_>],
+                    args: &'arg_ [crate::RpnStackNode<'arg_>],
                     extra: &mut crate::RpnFnCallExtra<'_>,
                     metadata: &(dyn std::any::Any + Send),
                 ) -> tidb_query_common::Result<tidb_query_datatype::codec::data_type::VectorValue> {
-                    Foo_Fn::<A, B>::eval(def, ctx, output_rows, args, extra, metadata)
+                    <D_ as Foo_Fn<A, B> >::eval(def, ctx, output_rows, args, extra, metadata)
                 }
             }
         };
@@ -2158,7 +2089,7 @@ mod tests_normal {
                     crate::function::Arg<Arg1_, crate::function::Arg<Arg2_, crate::function::Null> >
                 >
             {
-                default fn eval(
+                fn eval(
                     self,
                     ctx: &mut tidb_query_datatype::expr::EvalContext,
                     output_rows: usize,
@@ -2219,7 +2150,7 @@ mod tests_normal {
             impl<'arg_, Arg0_: crate::function::RpnFnArg<Type = Option<EnumRef<'arg_>>>> Foo_Fn
                 for crate::function::Arg<Arg0_, crate::function::Null>
             {
-                default fn eval(
+                fn eval(
                     self,
                     ctx: &mut tidb_query_datatype::expr::EvalContext,
                     output_rows: usize,

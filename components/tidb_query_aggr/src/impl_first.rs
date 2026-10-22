@@ -157,20 +157,45 @@ where
 // Here we manually implement `AggrFunctionStateUpdatePartial` instead of
 // implementing `ConcreteAggrFunctionState` so that `update_repeat` and
 // `update_vector` can be faster.
-impl<T> super::AggrFunctionStateUpdatePartial<T> for AggrFnStateFirst<T>
+// A single impl for all `T1` that dispatches to the `T` impl by `TypeId`.
+impl<T1, T> super::AggrFunctionStateUpdatePartial<T1> for AggrFnStateFirst<T>
 where
+    T1: EvaluableRef<'static> + 'static,
     T: EvaluableRef<'static> + 'static,
     VectorValue: VectorValueExt<T::EvaluableType>,
 {
-    // ChunkedType has been implemented in AggrFunctionStateUpdatePartial<T1> for
-    // AggrFnStateFirst<T2>
-    impl_state_update_partial! { T }
-}
+    #[inline]
+    unsafe fn update_unsafe(&mut self, ctx: &mut EvalContext, value: Option<T1>) -> Result<()> {
+        let v = unsafe { super::cast_if_same::<Option<T1>, Option<T>>(value) }
+            .expect("Unmatched parameter type");
+        self.update(ctx, v)
+    }
 
-// In order to make `AggrFnStateFirst` satisfy the `AggrFunctionState` trait, we
-// default impl all `AggrFunctionStateUpdatePartial` of `Evaluable` for all
-// `AggrFnStateFirst`.
-impl_unmatched_function_state! { AggrFnStateFirst<T> }
+    #[inline]
+    unsafe fn update_repeat_unsafe(
+        &mut self,
+        ctx: &mut EvalContext,
+        value: Option<T1>,
+        repeat_times: usize,
+    ) -> Result<()> {
+        let v = unsafe { super::cast_if_same::<Option<T1>, Option<T>>(value) }
+            .expect("Unmatched parameter type");
+        self.update_repeat(ctx, v, repeat_times)
+    }
+
+    #[inline]
+    unsafe fn update_vector_unsafe(
+        &mut self,
+        ctx: &mut EvalContext,
+        _phantom_data: Option<T1>,
+        physical_values: T1::ChunkedType,
+        logical_rows: &[usize],
+    ) -> Result<()> {
+        let pv = unsafe { super::cast_if_same::<T1::ChunkedType, T::ChunkedType>(physical_values) }
+            .expect("Unmatched parameter type");
+        self.update_vector(ctx, None, pv, logical_rows)
+    }
+}
 
 impl<T> super::AggrFunctionState for AggrFnStateFirst<T>
 where

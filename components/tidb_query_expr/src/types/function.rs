@@ -216,10 +216,15 @@ impl ArgDef for Null {}
 ///   `def` parameter of its eval method is the constructed `ArgDef`.
 ///   Implementors can then extract values from the arguments, execute the RPN
 ///   function and fill the result vector.
-pub trait Evaluator<'a> {
+// `Evaluator` is parameterized by the concrete `ArgDef` type rather than
+// taking `def: impl ArgDef`. `ArgConstructor` requires its inner evaluator to
+// accept both the scalar and the vector variant of the argument, so only
+// type-correct argument lists are ever instantiated and no
+// specialization-based fallback impl is needed.
+pub trait Evaluator<'a, D: ArgDef> {
     fn eval(
         self,
-        def: impl ArgDef,
+        def: D,
         ctx: &mut EvalContext,
         output_rows: usize,
         args: &'a [RpnStackNode<'a>],
@@ -228,13 +233,13 @@ pub trait Evaluator<'a> {
     ) -> Result<VectorValue>;
 }
 
-pub struct ArgConstructor<'a, A: EvaluableRef<'a>, E: Evaluator<'a>> {
+pub struct ArgConstructor<'a, A: EvaluableRef<'a>, E> {
     arg_index: usize,
     inner: E,
     _phantom: PhantomData<&'a A>,
 }
 
-impl<'a, A: EvaluableRef<'a>, E: Evaluator<'a>> ArgConstructor<'a, A, E> {
+impl<'a, A: EvaluableRef<'a>, E> ArgConstructor<'a, A, E> {
     #[inline]
     pub fn new(arg_index: usize, inner: E) -> Self {
         ArgConstructor {
@@ -245,10 +250,14 @@ impl<'a, A: EvaluableRef<'a>, E: Evaluator<'a>> ArgConstructor<'a, A, E> {
     }
 }
 
-impl<'a, A: EvaluableRef<'a>, E: Evaluator<'a>> Evaluator<'a> for ArgConstructor<'a, A, E> {
+impl<'a, D: ArgDef, A: EvaluableRef<'a>, E> Evaluator<'a, D> for ArgConstructor<'a, A, E>
+where
+    E: Evaluator<'a, Arg<ScalarArg<'a, A>, D>>
+        + Evaluator<'a, Arg<VectorArg<'a, A, A::ChunkedType>, D>>,
+{
     fn eval(
         self,
-        def: impl ArgDef,
+        def: D,
         ctx: &mut EvalContext,
         output_rows: usize,
         args: &'a [RpnStackNode<'a>],
@@ -262,8 +271,15 @@ impl<'a, A: EvaluableRef<'a>, E: Evaluator<'a>> Evaluator<'a> for ArgConstructor
                     arg: ScalarArg::new(v),
                     rem: def,
                 };
-                self.inner
-                    .eval(new_def, ctx, output_rows, args, extra, metadata)
+                <E as Evaluator<'a, Arg<ScalarArg<'a, A>, D>>>::eval(
+                    self.inner,
+                    new_def,
+                    ctx,
+                    output_rows,
+                    args,
+                    extra,
+                    metadata,
+                )
             }
             RpnStackNode::Vector { value, .. } => {
                 let logical_rows = value.logical_rows_struct();
@@ -278,8 +294,15 @@ impl<'a, A: EvaluableRef<'a>, E: Evaluator<'a>> Evaluator<'a> for ArgConstructor
                     },
                     rem: def,
                 };
-                self.inner
-                    .eval(new_def, ctx, output_rows, args, extra, metadata)
+                <E as Evaluator<'a, Arg<VectorArg<'a, A, A::ChunkedType>, D>>>::eval(
+                    self.inner,
+                    new_def,
+                    ctx,
+                    output_rows,
+                    args,
+                    extra,
+                    metadata,
+                )
             }
         }
     }
