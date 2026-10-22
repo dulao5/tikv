@@ -5,7 +5,6 @@
 #![allow(incomplete_features)]
 #![allow(clippy::macro_metavars_in_unsafe)]
 #![feature(proc_macro_hygiene)]
-#![feature(specialization)]
 #![feature(stmt_expr_attributes)]
 
 #[macro_use(box_try)]
@@ -197,48 +196,6 @@ macro_rules! impl_concrete_state {
     };
 }
 
-#[macro_export]
-macro_rules! impl_unmatched_function_state {
-    ($ty:ty) => {
-        impl<T1, T> super::AggrFunctionStateUpdatePartial<T1> for $ty
-        where
-            T1: EvaluableRef<'static> + 'static,
-            T: EvaluableRef<'static> + 'static,
-            VectorValue: VectorValueExt<T::EvaluableType>,
-        {
-            #[inline]
-            default unsafe fn update_unsafe(
-                &mut self,
-                _ctx: &mut EvalContext,
-                _value: Option<T1>,
-            ) -> Result<()> {
-                panic!("Unmatched parameter type")
-            }
-
-            #[inline]
-            default unsafe fn update_repeat_unsafe(
-                &mut self,
-                _ctx: &mut EvalContext,
-                _value: Option<T1>,
-                _repeat_times: usize,
-            ) -> Result<()> {
-                panic!("Unmatched parameter type")
-            }
-
-            #[inline]
-            default unsafe fn update_vector_unsafe(
-                &mut self,
-                _ctx: &mut EvalContext,
-                _phantom_data: Option<T1>,
-                _physical_values: T1::ChunkedType,
-                _logical_rows: &[usize],
-            ) -> Result<()> {
-                panic!("Unmatched parameter type")
-            }
-        }
-    };
-}
-
 /// A helper trait that provides `update()` and `update_vector()` over a
 /// concrete type, which will be relied in `AggrFunctionState`.
 pub trait AggrFunctionStateUpdatePartial<TT: EvaluableRef<'static>> {
@@ -290,52 +247,36 @@ pub trait AggrFunctionStateUpdatePartial<TT: EvaluableRef<'static>> {
     ) -> Result<()>;
 }
 
-impl<T: EvaluableRef<'static>, State> AggrFunctionStateUpdatePartial<T> for State
-where
-    State: ConcreteAggrFunctionState,
-{
-    // All `ConcreteAggrFunctionState` implement
-    // `AggrFunctionStateUpdatePartial<T>`, which is one of the trait bound that
-    // `AggrFunctionState` requires.
-
-    #[inline]
-    default unsafe fn update_unsafe(
-        &mut self,
-        _ctx: &mut EvalContext,
-        _value: Option<T>,
-    ) -> Result<()> {
-        panic!("Unmatched parameter type")
-    }
-
-    #[inline]
-    default unsafe fn update_repeat_unsafe(
-        &mut self,
-        _ctx: &mut EvalContext,
-        _value: Option<T>,
-        _repeat_times: usize,
-    ) -> Result<()> {
-        panic!("Unmatched parameter type")
-    }
-
-    #[inline]
-    default unsafe fn update_vector_unsafe(
-        &mut self,
-        _ctx: &mut EvalContext,
-        _phantom_data: Option<T>,
-        _physical_values: T::ChunkedType,
-        _logical_rows: &[usize],
-    ) -> Result<()> {
-        panic!("Unmatched parameter type")
+/// Runtime type-identity cast used instead of `specialization`. Returns
+/// `Some` iff `A` and `B` are the same type.
+///
+/// # Safety
+/// Only sound because `A == B` is checked via `TypeId` first.
+#[inline(always)]
+pub unsafe fn cast_if_same<A: 'static, B: 'static>(a: A) -> Option<B> {
+    if std::any::TypeId::of::<A>() == std::any::TypeId::of::<B>() {
+        let b = unsafe { std::mem::transmute_copy::<A, B>(&a) };
+        std::mem::forget(a);
+        Some(b)
+    } else {
+        None
     }
 }
 
-impl<T: EvaluableRef<'static>, State> AggrFunctionStateUpdatePartial<T> for State
+// A single blanket impl that dispatches on `TypeId` instead of a panicking
+// `default` impl plus a specialized impl for `T == State::ParameterType`.
+// After monomorphization the `TypeId` comparison is constant-folded.
+impl<T: EvaluableRef<'static> + 'static, State> AggrFunctionStateUpdatePartial<T> for State
 where
-    State: ConcreteAggrFunctionState<ParameterType = T>,
+    State: ConcreteAggrFunctionState,
+    State::ParameterType: 'static,
 {
     #[inline]
     unsafe fn update_unsafe(&mut self, ctx: &mut EvalContext, value: Option<T>) -> Result<()> {
-        self.update_concrete_unsafe(ctx, value)
+        match unsafe { cast_if_same::<Option<T>, Option<State::ParameterType>>(value) } {
+            Some(v) => unsafe { self.update_concrete_unsafe(ctx, v) },
+            None => panic!("Unmatched parameter type"),
+        }
     }
 
     #[inline]
@@ -345,8 +286,13 @@ where
         value: Option<T>,
         repeat_times: usize,
     ) -> Result<()> {
+        let value = match unsafe { cast_if_same::<Option<T>, Option<State::ParameterType>>(value) }
+        {
+            Some(v) => v,
+            None => panic!("Unmatched parameter type"),
+        };
         for _ in 0..repeat_times {
-            self.update_concrete_unsafe(ctx, value.clone())?;
+            unsafe { self.update_concrete_unsafe(ctx, value.clone())? };
         }
         Ok(())
     }
@@ -359,8 +305,19 @@ where
         physical_values: T::ChunkedType,
         logical_rows: &[usize],
     ) -> Result<()> {
+        let physical_values = match unsafe {
+            cast_if_same::<
+                T::ChunkedType,
+                <State::ParameterType as EvaluableRef<'static>>::ChunkedType,
+            >(physical_values)
+        } {
+            Some(v) => v,
+            None => panic!("Unmatched parameter type"),
+        };
         for physical_index in logical_rows {
-            self.update_concrete_unsafe(ctx, physical_values.get_option_ref(*physical_index))?;
+            unsafe {
+                self.update_concrete_unsafe(ctx, physical_values.get_option_ref(*physical_index))?
+            };
         }
         Ok(())
     }
