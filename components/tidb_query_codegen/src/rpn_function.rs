@@ -1735,24 +1735,27 @@ mod tests_normal {
 
     /// Compare TokenStream with all white chars trimmed.
     fn assert_token_stream_equal(l: TokenStream, r: TokenStream) {
-        let result = l.clone().into_iter().eq_by(r.clone(), |x, y| match x {
-            TokenTree::Ident(x) => matches!(y, TokenTree::Ident(y) if x == y),
-            TokenTree::Literal(x) => {
-                matches!(y, TokenTree::Literal(y) if x.to_string() == y.to_string())
-            }
-            TokenTree::Punct(x) => {
-                matches!(y, TokenTree::Punct(y) if x.to_string() == y.to_string())
-            }
-            TokenTree::Group(x) => {
-                if let TokenTree::Group(y) = y {
-                    assert_token_stream_equal(x.stream(), y.stream());
-
-                    true
-                } else {
-                    false
+        let l_tokens: Vec<_> = l.clone().into_iter().collect();
+        let r_tokens: Vec<_> = r.clone().into_iter().collect();
+        let result = l_tokens.len() == r_tokens.len()
+            && l_tokens.into_iter().zip(r_tokens).all(|(x, y)| match x {
+                TokenTree::Ident(x) => matches!(y, TokenTree::Ident(y) if x == y),
+                TokenTree::Literal(x) => {
+                    matches!(y, TokenTree::Literal(y) if x.to_string() == y.to_string())
                 }
-            }
-        });
+                TokenTree::Punct(x) => {
+                    matches!(y, TokenTree::Punct(y) if x.to_string() == y.to_string())
+                }
+                TokenTree::Group(x) => {
+                    if let TokenTree::Group(y) = y {
+                        assert_token_stream_equal(x.stream(), y.stream());
+
+                        true
+                    } else {
+                        false
+                    }
+                }
+            });
 
         assert!(result, "expect: {:#?}, actual: {:#?}", &l, &r);
     }

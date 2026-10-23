@@ -34,18 +34,11 @@ impl ErrorInner {
 #[error(transparent)]
 pub struct Error(#[from] pub Box<ErrorInner>);
 
-impl From<ErrorInner> for Error {
-    #[inline]
-    fn from(e: ErrorInner) -> Self {
-        Error(Box::new(e))
-    }
-}
-
+// `ErrorInner` itself is covered by the reflexive `Into` impl.
 impl<T: Into<ErrorInner>> From<T> for Error {
     #[inline]
-    default fn from(err: T) -> Self {
-        let err = err.into();
-        err.into()
+    fn from(err: T) -> Self {
+        Error(Box::new(err.into()))
     }
 }
 

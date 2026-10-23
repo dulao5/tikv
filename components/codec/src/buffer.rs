@@ -1,8 +1,6 @@
 // Copyright 2018 TiKV Project Authors. Licensed under Apache-2.0.
 
-use std::intrinsics::unlikely;
-
-use crate::{ErrorInner, Result};
+use crate::{ErrorInner, Result, hint::unlikely};
 
 /// A trait to provide sequential read over a memory buffer.
 ///
