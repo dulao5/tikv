@@ -2,9 +2,11 @@
 
 use std::{cmp, convert::TryInto, fmt::Debug, io::Write, mem, sync::Arc};
 
+#[cfg(feature = "coprocessor")]
 use api_version::KvFormat;
 use codec::prelude::*;
 use collections::{HashMap, HashSet};
+#[cfg(feature = "coprocessor")]
 use kvproto::coprocessor::KeyRange;
 use tidb_query_common::util::convert_to_prefix_next;
 use tikv_util::codec::BytesSlice;
@@ -87,6 +89,7 @@ pub fn extract_table_prefix(key: &[u8]) -> Result<&[u8]> {
 }
 
 /// Checks if the range is for table record or index.
+#[cfg(feature = "coprocessor")]
 pub fn check_table_ranges<F: KvFormat>(ranges: &[KeyRange]) -> Result<()> {
     for range in ranges {
         let (_, start) =
@@ -732,6 +735,7 @@ impl RowHandle for CommonHandle {
 mod tests {
     use std::iter::FromIterator;
 
+    #[cfg(feature = "coprocessor")]
     use api_version::ApiV1;
     use collections::{HashMap, HashSet};
     use tidb_query_common::util::is_prefix_next;
@@ -977,6 +981,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "coprocessor")]
     #[test]
     fn test_check_table_range() {
         let small_key = b"t\x80\x00\x00\x00\x00\x00\x00\x01a".to_vec();

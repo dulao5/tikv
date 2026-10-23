@@ -35,7 +35,9 @@ pub mod coprocessor;
 pub mod encryption;
 pub mod engine;
 pub mod pd;
+#[cfg(feature = "raft")]
 pub mod raft;
+#[cfg(feature = "raft")]
 pub mod raftstore;
 pub mod sst_importer;
 pub mod storage;
