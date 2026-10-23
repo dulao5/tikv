@@ -5,7 +5,9 @@ pub mod macros;
 
 pub mod error;
 pub mod execute_stats;
+#[cfg(feature = "coprocessor")]
 pub mod metrics;
+#[cfg(feature = "coprocessor")]
 pub mod storage;
 pub mod util;
 

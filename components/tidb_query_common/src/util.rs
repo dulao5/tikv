@@ -1,7 +1,5 @@
 // Copyright 2018 TiKV Project Authors. Licensed under Apache-2.0.
 
-use kvproto::coprocessor as coppb;
-
 /// Convert the key to the smallest key which is larger than the key given.
 pub fn convert_to_prefix_next(key: &mut Vec<u8>) {
     if key.is_empty() {
@@ -83,8 +81,9 @@ pub fn is_prefix_next(key: &[u8], next: &[u8]) -> bool {
 }
 
 /// `is_point` checks if the key range represents a point.
+#[cfg(feature = "coprocessor")]
 #[inline]
-pub fn is_point(range: &coppb::KeyRange) -> bool {
+pub fn is_point(range: &kvproto::coprocessor::KeyRange) -> bool {
     is_prefix_next(range.get_start(), range.get_end())
 }
 
