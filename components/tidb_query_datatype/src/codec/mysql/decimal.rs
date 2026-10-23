@@ -5,7 +5,6 @@ use std::{
     cmp::Ordering,
     fmt,
     hash::{Hash, Hasher},
-    intrinsics::copy_nonoverlapping,
     mem,
     ops::{Add, Deref, DerefMut, Div, Mul, Neg, Rem, Sub},
     str::{self, FromStr},
@@ -2295,7 +2294,7 @@ pub trait DecimalDecoder: NumberDecoder {
         let d = unsafe {
             let mut d = mem::MaybeUninit::<Decimal>::uninit();
             let p = d.as_mut_ptr() as *mut u8;
-            copy_nonoverlapping(buf.as_ptr(), p, DECIMAL_STRUCT_SIZE);
+            std::ptr::copy_nonoverlapping(buf.as_ptr(), p, DECIMAL_STRUCT_SIZE);
             d.assume_init()
         };
         Ok(d)

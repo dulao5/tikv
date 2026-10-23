@@ -399,6 +399,7 @@ pub fn compare_in_by_compare_json(args: &[Option<JsonRef>]) -> Result<Option<Int
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "nightly")]
     use test::{Bencher, black_box};
     use tidb_query_datatype::{
         Collation, FieldTypeTp,
@@ -794,6 +795,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "nightly")]
     #[bench]
     fn bench_compare_in(b: &mut Bencher) {
         let mut builder = ExprDefBuilder::scalar_func(ScalarFuncSig::InInt, FieldTypeTp::LongLong)

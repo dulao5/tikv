@@ -120,19 +120,12 @@ impl From<StorageError> for Error {
     }
 }
 
-impl From<EvaluateError> for Error {
-    #[inline]
-    fn from(e: EvaluateError) -> Self {
-        Error(Box::new(ErrorInner::Evaluate(e)))
-    }
-}
-
-// Any error that turns to `EvaluateError` can be turned to `Error` as well.
+// Any error that turns to `EvaluateError` (including `EvaluateError` itself)
+// can be turned to `Error` as well.
 impl<T: Into<EvaluateError>> From<T> for Error {
     #[inline]
-    default fn from(err: T) -> Self {
-        let eval_error = err.into();
-        eval_error.into()
+    fn from(err: T) -> Self {
+        Error(Box::new(ErrorInner::Evaluate(err.into())))
     }
 }
 

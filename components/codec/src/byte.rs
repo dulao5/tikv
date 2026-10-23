@@ -1,10 +1,11 @@
 // Copyright 2018 TiKV Project Authors. Licensed under Apache-2.0.
 
-use std::{intrinsics::unlikely, io::Read};
+use std::io::Read;
 
 use crate::{
     ErrorInner, Result,
     buffer::BufferReader,
+    hint::unlikely,
     number::{self, NumberCodec, NumberDecoder, NumberEncoder},
 };
 
@@ -363,7 +364,7 @@ impl MemComparableByteCodec {
 
             loop {
                 let src_ptr_next = src_ptr.add(MEMCMP_GROUP_SIZE + 1);
-                if std::intrinsics::unlikely(src_ptr_next > src_ptr_end) {
+                if unlikely(src_ptr_next > src_ptr_end) {
                     return Err(ErrorInner::eof().into());
                 }
 
@@ -376,9 +377,9 @@ impl MemComparableByteCodec {
                 dest_ptr = dest_ptr.add(MEMCMP_GROUP_SIZE);
 
                 // If there is a padding, check whether or not it is correct.
-                if std::intrinsics::unlikely(padding_size > 0) {
+                if unlikely(padding_size > 0) {
                     // First check padding size.
-                    if std::intrinsics::unlikely(padding_size > MEMCMP_GROUP_SIZE) {
+                    if unlikely(padding_size > MEMCMP_GROUP_SIZE) {
                         return Err(ErrorInner::bad_padding().into());
                     }
 
@@ -395,7 +396,7 @@ impl MemComparableByteCodec {
                         expected_padding_ptr as *const libc::c_void,
                         padding_size,
                     );
-                    if std::intrinsics::unlikely(cmp_result != 0) {
+                    if unlikely(cmp_result != 0) {
                         return Err(ErrorInner::bad_padding().into());
                     }
 
@@ -1233,7 +1234,7 @@ mod tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "nightly"))]
 mod benches {
     use crate::ErrorInner;
 

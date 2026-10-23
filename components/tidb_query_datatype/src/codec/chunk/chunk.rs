@@ -166,6 +166,7 @@ impl<'a> Iterator for RowIterator<'a> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "nightly")]
     use test::{Bencher, black_box};
 
     use super::*;
@@ -278,6 +279,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "nightly")]
     fn bench_encode_from_raw_datum_impl(b: &mut Bencher, datum: Datum, tp: FieldTypeTp) {
         let mut ctx = EvalContext::default();
         let mut raw_col = LazyBatchColumn::raw_with_capacity(1024);
@@ -307,11 +309,13 @@ mod tests {
         });
     }
 
+    #[cfg(feature = "nightly")]
     #[bench]
     fn bench_encode_from_raw_int_datum(b: &mut Bencher) {
         bench_encode_from_raw_datum_impl(b, Datum::I64(32), FieldTypeTp::LongLong);
     }
 
+    #[cfg(feature = "nightly")]
     #[bench]
     fn bench_encode_from_raw_decimal_datum(b: &mut Bencher) {
         let dec: Decimal = "1234.00".parse().unwrap();
@@ -319,12 +323,14 @@ mod tests {
         bench_encode_from_raw_datum_impl(b, datum, FieldTypeTp::NewDecimal);
     }
 
+    #[cfg(feature = "nightly")]
     #[bench]
     fn bench_encode_from_raw_bytes_datum(b: &mut Bencher) {
         let datum = Datum::Bytes("v".repeat(100).into_bytes());
         bench_encode_from_raw_datum_impl(b, datum, FieldTypeTp::String);
     }
 
+    #[cfg(feature = "nightly")]
     #[bench]
     fn bench_encode_from_raw_json_datum(b: &mut Bencher) {
         let json: Json = r#"{"k1":"v1"}"#.parse().unwrap();

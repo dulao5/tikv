@@ -5,11 +5,15 @@ edition = "2021"
 publish = false
 license = "Apache-2.0"
 
+[features]
+# Compile the libtest benchmarks, which require a nightly compiler.
+nightly = []
+
 [dependencies]
 byteorder = "1.2"
 error_code = { workspace = true }
 libc = "0.2"
-static_assertions = { version = "1.0", features = ["nightly"] }
+static_assertions = "1.0"
 thiserror = "1.0"
 tikv_alloc = { workspace = true }
 
