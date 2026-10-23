@@ -300,7 +300,9 @@ clap = { version = "2.32", default-features = false, features = [
   "vec_map",
 ] }
 cloud = { path = "components/cloud" }
-codec = { path = "components/codec" }
+# TiKV builds with a nightly toolchain, so compile the libtest benchmarks of the
+# query crates too.
+codec = { path = "components/codec", features = ["nightly"] }
 collections = { path = "components/collections" }
 concurrency_manager = { path = "components/concurrency_manager" }
 coprocessor_plugin_api = { path = "components/coprocessor_plugin_api" }
@@ -355,9 +357,13 @@ test_util = { path = "components/test_util" }
 tidb_query_aggr = { path = "components/tidb_query_aggr" }
 tidb_query_codegen = { path = "components/tidb_query_codegen" }
 tidb_query_common = { path = "components/tidb_query_common" }
-tidb_query_datatype = { path = "components/tidb_query_datatype" }
+tidb_query_datatype = { path = "components/tidb_query_datatype", features = [
+  "nightly",
+] }
 tidb_query_executors = { path = "components/tidb_query_executors" }
-tidb_query_expr = { path = "components/tidb_query_expr" }
+tidb_query_expr = { path = "components/tidb_query_expr", features = [
+  "nightly",
+] }
 tikv = { path = ".", default-features = false }
 tikv_alloc = { path = "components/tikv_alloc" }
 tikv_kv = { path = "components/tikv_kv", default-features = false }

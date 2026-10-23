@@ -2,13 +2,9 @@
 
 //! This crate stores data types which used by other tidb query related crates.
 
-#![feature(proc_macro_hygiene)]
-#![feature(min_specialization)]
-#![feature(test)]
-#![allow(internal_features)]
-#![feature(str_internals)]
-#![feature(core_intrinsics)]
-#![feature(bool_to_result)]
+// libtest benchmarks need a nightly compiler; enable them with the `nightly`
+// feature.
+#![cfg_attr(all(test, feature = "nightly"), feature(test))]
 
 #[macro_use]
 extern crate num_derive;
@@ -32,7 +28,7 @@ pub mod prelude {
 
 pub use self::{def::*, error::*};
 
-#[cfg(test)]
+#[cfg(all(test, feature = "nightly"))]
 extern crate test;
 
 pub mod codec;

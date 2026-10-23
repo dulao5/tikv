@@ -35,11 +35,35 @@ pub trait ToStringValue {
     fn to_string_value(&self) -> String;
 }
 
-impl<T: ToString> ToStringValue for T {
-    default fn to_string_value(&self) -> String {
-        self.to_string()
-    }
+/// Implements `ToStringValue` via `ToString` (i.e. `fmt::Display`) for types
+/// whose string value is their display form. `Decimal`, `Json`, `JsonRef` and
+/// `EnumRef` have their own implementations.
+macro_rules! impl_to_string_value_by_display {
+    ($($t:ty),* $(,)?) => {
+        $(
+            impl ToStringValue for $t {
+                #[inline]
+                fn to_string_value(&self) -> String {
+                    self.to_string()
+                }
+            }
+        )*
+    };
 }
+
+impl_to_string_value_by_display!(
+    i64,
+    u64,
+    f64,
+    str,
+    String,
+    crate::codec::data_type::Real,
+    crate::codec::mysql::Duration,
+    crate::codec::mysql::Enum,
+    crate::codec::mysql::Set,
+    crate::codec::mysql::SetRef<'_>,
+    crate::codec::mysql::Time,
+);
 
 /// A trait for converting a value to `T`
 pub trait ConvertTo<T> {

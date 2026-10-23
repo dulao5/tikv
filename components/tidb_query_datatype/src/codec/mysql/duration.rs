@@ -1261,7 +1261,7 @@ mod tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "nightly"))]
 mod benches {
     use super::*;
     use crate::codec::mysql::MAX_FSP;

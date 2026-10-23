@@ -399,6 +399,7 @@ mod tests {
         atomic::{AtomicUsize, Ordering},
     };
 
+    #[cfg(feature = "nightly")]
     use test::{Bencher, black_box};
     use tidb_query_codegen::rpn_fn;
     use tidb_query_common::Result;
@@ -415,7 +416,9 @@ mod tests {
     use tipb_helper::ExprDefBuilder;
 
     use super::*;
-    use crate::{RpnExpressionBuilder, RpnFnMeta, impl_arithmetic::*, impl_compare::*};
+    use crate::{RpnExpressionBuilder, RpnFnMeta};
+    #[cfg(feature = "nightly")]
+    use crate::{impl_arithmetic::*, impl_compare::*};
 
     static SHORT_CIRCUIT_RHS_EVAL_COUNT: AtomicUsize = AtomicUsize::new(0);
 
@@ -1809,6 +1812,7 @@ mod tests {
         assert_eq!(taked_value[2].is_some_and(|x| x == 40.0), true);
     }
 
+    #[cfg(feature = "nightly")]
     #[bench]
     fn bench_eval_plus_1024_rows(b: &mut Bencher) {
         let mut columns = LazyBatchColumnVec::from(vec![{
@@ -1843,6 +1847,7 @@ mod tests {
         profiler::stop();
     }
 
+    #[cfg(feature = "nightly")]
     #[bench]
     fn bench_eval_compare_1024_rows(b: &mut Bencher) {
         let mut columns = LazyBatchColumnVec::from(vec![{
@@ -1881,6 +1886,7 @@ mod tests {
         profiler::stop();
     }
 
+    #[cfg(feature = "nightly")]
     #[bench]
     fn bench_eval_compare_5_rows(b: &mut Bencher) {
         let mut columns = LazyBatchColumnVec::from(vec![{
@@ -1920,7 +1926,7 @@ mod tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "nightly"))]
 mod benches {
     use tidb_query_codegen::rpn_fn;
     use tidb_query_common::Result;

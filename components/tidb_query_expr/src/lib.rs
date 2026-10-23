@@ -8,10 +8,11 @@
 //! query engine is provided via TiKV Coprocessor interface. However standalone
 //! UDF functions are also exported and can be used standalone.
 
-#![allow(elided_lifetimes_in_paths)] // Necessary until rpn_fn accepts functions annotated with lifetimes.
-#![allow(incomplete_features)]
-#![feature(proc_macro_hygiene)]
-#![feature(test)]
+#![allow(elided_lifetimes_in_paths)]
+// Necessary until rpn_fn accepts functions annotated with lifetimes.
+// libtest benchmarks need a nightly compiler; enable them with the `nightly`
+// feature.
+#![cfg_attr(all(test, feature = "nightly"), feature(test))]
 
 #[macro_use(box_err, box_try, try_opt)]
 extern crate tikv_util;
@@ -19,7 +20,7 @@ extern crate tikv_util;
 #[macro_use(other_err)]
 extern crate tidb_query_common;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "nightly"))]
 extern crate test;
 
 pub mod types;

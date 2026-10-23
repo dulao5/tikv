@@ -1,15 +1,13 @@
 // Copyright 2018 TiKV Project Authors. Licensed under Apache-2.0.
 
-use std::{
-    intrinsics::{likely, unlikely},
-    ptr,
-};
+use std::ptr;
 
 use byteorder::{BigEndian, ByteOrder, LittleEndian};
 
 use crate::{
     ErrorInner, Result,
     buffer::{BufferReader, BufferWriter},
+    hint::{likely, unlikely},
 };
 
 pub const MAX_VARINT64_LENGTH: usize = 10;
@@ -1827,7 +1825,7 @@ mod tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "nightly"))]
 mod benches {
     use protobuf::CodedOutputStream;
 
