@@ -20,7 +20,7 @@ bitflags = "1.0.1"
 boolinator = "2.4.0"
 bstr = "0.2.8"
 bytemuck = "1.14.3"
-chrono = { workspace = true }
+chrono = { workspace = true, features = ["clock"] }
 chrono-tz = "0.5.1"
 codec = { workspace = true }
 collections = { workspace = true }
