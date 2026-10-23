@@ -411,7 +411,7 @@ ctl:
 # Actually use make to track dependencies! This saves half a second.
 error_code_files := $(shell find $(PROJECT_DIR)/components/error_code/ -type f )
 etc/error_code.toml: $(error_code_files)
-	cargo run --manifest-path components/error_code/Cargo.toml
+	cargo run --manifest-path components/error_code/Cargo.toml --features raft
 
 error-code: etc/error_code.toml
 
