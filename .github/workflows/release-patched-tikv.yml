@@ -1,0 +1,245 @@
+name: Release patched TiKV
+
+# Build and publish patched TiKV v8.5.8 (`tikv-server`) tarballs and SHA-256 checksums for
+# dulao5/tidb-rs test clusters (dulao5/tidb-rs#531).
+#
+# Usage:
+#   - Push a tag matching `tikv-v8.5.8-tidbrs.*` on `rust-tidb/v8.5.8-stable-rpn-fn`, or
+#   - Trigger manually via `workflow_dispatch` with the desired release tag.
+
+on:
+  push:
+    tags:
+      - 'tikv-v8.5.8-tidbrs.*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to create and publish (e.g. tikv-v8.5.8-tidbrs.1)'
+        required: true
+        default: 'tikv-v8.5.8-tidbrs.1'
+        type: string
+      publish:
+        description: 'Publish GitHub Release and upload tarballs + checksums'
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  # grpcio-sys and librocksdb_sys bundle CMake projects with cmake_minimum_required < 3.5,
+  # which CMake 4.x (e.g. on macos-15) rejects without this minimum policy setting.
+  CMAKE_POLICY_VERSION_MINIMUM: "3.5"
+
+jobs:
+  prepare:
+    name: Prepare release metadata
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      publish: ${{ steps.meta.outputs.publish }}
+      commit: ${{ steps.meta.outputs.commit }}
+      short_commit: ${{ steps.meta.outputs.short_commit }}
+      branch: ${{ steps.meta.outputs.branch }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve tag, commit, and branch metadata
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "push" ]; then
+            tag="${{ github.ref_name }}"
+            publish="true"
+            branch=$(git branch -r --contains HEAD --format='%(refname:short)' \
+              | sed -n 's|^origin/||p' | grep '^rust-tidb/' | head -n1 || true)
+            branch=${branch:-rust-tidb/v8.5.8-stable-rpn-fn}
+          else
+            tag="${{ inputs.tag }}"
+            publish="${{ inputs.publish }}"
+            branch="${{ github.ref_name }}"
+          fi
+          if ! [[ "$tag" =~ ^tikv-v8\.5\.8-tidbrs\.[0-9A-Za-z._-]+$ ]]; then
+            echo "::error::Invalid release tag '$tag' (expected tikv-v8.5.8-tidbrs.<n>)"
+            exit 1
+          fi
+          commit="${{ github.sha }}"
+          short_commit="${commit:0:9}"
+          {
+            echo "tag=$tag"
+            echo "publish=$publish"
+            echo "commit=$commit"
+            echo "short_commit=$short_commit"
+            echo "branch=$branch"
+          } >> "$GITHUB_OUTPUT"
+          echo "Resolved release tag=$tag commit=$commit branch=$branch publish=$publish"
+
+  build:
+    name: Build tikv-server (${{ matrix.target_name }})
+    needs: prepare
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target_name: linux-amd64
+            runner: ubuntu-24.04
+            sse: "1"
+            cxxflags: "-include cstdint"
+          - target_name: linux-arm64
+            runner: ubuntu-24.04-arm
+            sse: "0"
+            cxxflags: "-include cstdint"
+          - target_name: darwin-arm64
+            runner: macos-15
+            sse: "0"
+            cxxflags: ""
+    steps:
+      - name: Free disk space on Linux runner
+        if: runner.os == 'Linux'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc || true
+          df -h
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install system dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get -o Acquire::Retries=5 update
+          sudo apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
+            build-essential cmake pkg-config clang libclang-dev protobuf-compiler perl binutils
+
+      - name: Install system dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install protobuf || true
+          cmake --version
+          protoc --version
+
+      - name: Install pinned Rust toolchain
+        run: |
+          rustup toolchain install
+          rustup component add rust-src
+          rustc --version
+          cargo --version
+
+      - name: Cache Cargo registry and git dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: tikv-${{ runner.os }}-${{ matrix.target_name }}-cargo-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            tikv-${{ runner.os }}-${{ matrix.target_name }}-cargo-
+
+      - name: Build tikv-server
+        env:
+          TIKV_BUILD_GIT_HASH: ${{ needs.prepare.outputs.commit }}
+          TIKV_BUILD_GIT_TAG: ${{ needs.prepare.outputs.tag }}
+          TIKV_BUILD_GIT_BRANCH: ${{ needs.prepare.outputs.branch }}
+          TIKV_PROFILE: dist_release
+          ROCKSDB_SYS_SSE: ${{ matrix.sse }}
+          CXXFLAGS: ${{ matrix.cxxflags }}
+        run: |
+          set -euo pipefail
+          mkdir -p bin dist
+          # Write a helper script for `make run` so Make does not expand `$VAR` inside COMMAND.
+          # Use etc/cargo.config.dist's opt-level=3 settings (including server crate opt-level=3)
+          # with thin LTO and debug=false so hosted runners do not exhaust RAM/disk while linking.
+          cat > "${RUNNER_TEMP}/build-tikv.sh" <<'EOF'
+          set -euo pipefail
+          cargo build --release --locked \
+            --package tikv-server --bin tikv-server \
+            --no-default-features --features "${TIKV_ENABLE_FEATURES}" \
+            --config etc/cargo.config.dist \
+            --config 'profile.release.lto="thin"' \
+            --config 'profile.release.debug=false' \
+            -Z build-std=core,std,alloc,proc_macro,test \
+            -Z unstable-options \
+            --target "${TIKV_BUILD_RUSTC_TARGET}" \
+            --out-dir "${PWD}/bin"
+          if [ "$(uname -s)" = "Linux" ]; then
+            python3 scripts/check-bins.py --features "${TIKV_ENABLE_FEATURES}" --check-release bin/tikv-server
+          fi
+          EOF
+          make run ROCKSDB_SYS_SSE="${ROCKSDB_SYS_SSE}" COMMAND="bash ${RUNNER_TEMP}/build-tikv.sh"
+
+      - name: Verify embedded version and commit metadata
+        run: |
+          set -euo pipefail
+          ver=$(./bin/tikv-server --version)
+          echo "$ver"
+          echo "$ver" | grep -Eq 'Release Version:\s+8\.5\.8'
+          echo "$ver" | grep -Eq "Git Commit Hash:\s+${{ needs.prepare.outputs.commit }}"
+
+      - name: Package tarball and SHA-256 checksum
+        run: |
+          set -euo pipefail
+          asset="tikv-server-${{ needs.prepare.outputs.tag }}-${{ matrix.target_name }}.tar.gz"
+          tar -C bin -czf "dist/$asset" tikv-server
+          (
+            cd dist
+            if command -v sha256sum >/dev/null; then
+              sha256sum "$asset" > "${asset}.sha256"
+            else
+              shasum -a 256 "$asset" | awk '{print $1 "  " $2}' > "${asset}.sha256"
+            fi
+            cat "${asset}.sha256"
+          )
+
+      - name: Upload built asset
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.target_name }}
+          path: dist/*
+          retention-days: 14
+
+  release:
+    name: Publish GitHub Release
+    needs: [prepare, build]
+    if: needs.prepare.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download built assets
+        uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Verify checksums and build SHA256SUMS
+        run: |
+          set -euo pipefail
+          cd release-assets
+          cat *.tar.gz.sha256 | sort -k2 > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          COMMIT: ${{ needs.prepare.outputs.commit }}
+          SHORT_COMMIT: ${{ needs.prepare.outputs.short_commit }}
+          BRANCH: ${{ needs.prepare.outputs.branch }}
+        run: |
+          set -euo pipefail
+          {
+            echo "Patched TiKV v8.5.8 build for \`dulao5/tidb-rs\` test clusters (\`dulao5/tidb-rs#531\`)."
+            echo
+            echo "- **Branch:** \`${BRANCH}\`"
+            echo "- **Commit:** \`${COMMIT}\`"
+            echo "- **Fixes included:** \`dulao5/tidb-rs#523\`, \`dulao5/tidb-rs#524\`"
+            echo
+            echo "### SHA256SUMS"
