@@ -243,3 +243,19 @@ jobs:
             echo "- **Fixes included:** \`dulao5/tidb-rs#523\`, \`dulao5/tidb-rs#524\`"
             echo
             echo "### SHA256SUMS"
+            echo '```'
+            cat release-assets/SHA256SUMS
+            echo '```'
+          } > release-notes.md
+
+          title="Patched TiKV v8.5.8 (${TAG}, commit ${SHORT_COMMIT})"
+          if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" release-assets/* --repo "${GITHUB_REPOSITORY}" --clobber
+            gh release edit "${TAG}" --repo "${GITHUB_REPOSITORY}" --title "${title}" --notes-file release-notes.md
+          else
+            gh release create "${TAG}" release-assets/* \
+              --repo "${GITHUB_REPOSITORY}" \
+              --target "${COMMIT}" \
+              --title "${title}" \
+              --notes-file release-notes.md
+          fi
