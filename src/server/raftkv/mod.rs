@@ -913,11 +913,21 @@ where
     S: RaftStoreRouter<E> + LocalReadRouter<E> + 'static,
 {
     fail_point!("raftkv_async_snapshot_err", |_| None);
-    if ctx.pb_ctx.get_stale_read()
-        || ctx.pb_ctx.get_replica_read()
-        || ctx.extra_region_override.is_some()
-        || ctx.allowed_in_flashback
-    {
+    if ctx.extra_region_override.is_some() || ctx.allowed_in_flashback {
+        return None;
+    }
+    let stale_read = ctx.pb_ctx.get_stale_read();
+    let replica_read = !stale_read && ctx.pb_ctx.get_replica_read();
+    // `key_ranges` is only set for replica reads, to check locks on the leader
+    // with the read index. A replica read served locally does not need it:
+    // like `LocalReader::try_local_follower_read`, the fast path only serves a
+    // read ts covered by `safe_ts` or the follower read cache, or a read on a
+    // leader whose own memory locks were checked by `prepare_snap_ctx`.
+    if !replica_read && !ctx.key_ranges.is_empty() {
+        return None;
+    }
+    // A stale read or replica read without a read ts is left to the async path.
+    if (stale_read || replica_read) && ctx.start_ts.is_none_or(|ts| ts.is_zero()) {
         return None;
     }
     let req = LocalSnapRequest {
@@ -929,6 +939,8 @@ where
         has_epoch: ctx.pb_ctx.has_region_epoch(),
         start_ts: ctx.start_ts.map(|ts| ts.into_inner()),
         reject_if_transferring_leader: ctx.reject_if_transferring_leader,
+        stale_read,
+        replica_read,
     };
 
     let begin_instant = Instant::now();
