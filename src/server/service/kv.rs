@@ -1583,6 +1583,9 @@ impl<E: Engine, L: LockManager, F: KvFormat> crate::server::local::LocalKvServic
             PessimisticLockWakeUpMode::WakeUpModeNormal => false,
             PessimisticLockWakeUpMode::WakeUpModeForceLock => true,
         };
+        if req.ctx.stale_read || req.ctx.replica_read {
+            return None;
+        }
         let pb_ctx = build_fast_pb_context(&req.ctx)?;
         let begin = Instant::now();
         let typed = crate::storage::txn::commands::AcquirePessimisticLock::new(
@@ -1674,6 +1677,9 @@ impl<E: Engine, L: LockManager, F: KvFormat> crate::server::local::LocalKvServic
             PessimisticLockWakeUpMode::WakeUpModeNormal => false,
             PessimisticLockWakeUpMode::WakeUpModeForceLock => true,
         };
+        if req.ctx.stale_read || req.ctx.replica_read {
+            return None;
+        }
         let pb_ctx = build_fast_pb_context(&req.ctx)?;
         let begin = Instant::now();
         let keys: Vec<(Key, bool, bool)> = req
@@ -1764,6 +1770,9 @@ impl<E: Engine, L: LockManager, F: KvFormat> crate::server::local::LocalKvServic
                 cluster_id: self.cluster_id,
             }));
         }
+        if req.ctx.stale_read || req.ctx.replica_read {
+            return None;
+        }
         let pb_ctx = build_fast_pb_context(&req.ctx)?;
         let begin = Instant::now();
         let mut resp = self.copr.try_handle_unary_request_sync_fast(
@@ -1835,6 +1844,9 @@ impl<E: Engine, L: LockManager, F: KvFormat> crate::server::local::LocalKvServic
         let Some(assertion_level) = kvrpcpb::AssertionLevel::from_i32(req.assertion_level) else {
             return crate::server::local::FastPrewriteSubmit::Fallback;
         };
+        if req.ctx.stale_read || req.ctx.replica_read {
+            return crate::server::local::FastPrewriteSubmit::Fallback;
+        }
         let Some(pb_ctx) = build_fast_pb_context(&req.ctx) else {
             return crate::server::local::FastPrewriteSubmit::Fallback;
         };
@@ -2117,6 +2129,8 @@ fn build_fast_pb_context(c: &crate::server::local::FastContext<'_>) -> Option<Co
         ctx.set_request_origin(RequestOrigin::from_i32(c.request_origin)?);
     }
     ctx.set_not_fill_cache(c.not_fill_cache);
+    ctx.set_stale_read(c.stale_read);
+    ctx.set_replica_read(c.replica_read);
     ctx.set_sync_log(c.sync_log);
     ctx.set_record_time_stat(c.record_time_stat);
     ctx.set_record_scan_stat(c.record_scan_stat);
@@ -4183,6 +4197,8 @@ mod tests {
             record_scan_stat: true,
             resolved_locks_len: 1,
             has_keyspace_id: false,
+            stale_read: false,
+            replica_read: false,
             request_source: b"external_select",
             resource_group_name: b"default",
         };

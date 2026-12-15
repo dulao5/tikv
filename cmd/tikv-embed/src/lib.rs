@@ -406,7 +406,7 @@ fn into_raw(buf: Vec<u8>, out: *mut *mut u8, out_len: *mut usize) {
 }
 
 /// Compiled C ABI version. Checked by embedders via [`tikv_embed_abi_version`].
-pub const TIKV_EMBED_ABI_VERSION: u32 = 4;
+pub const TIKV_EMBED_ABI_VERSION: u32 = 5;
 
 /// Returns the compiled C ABI version (`TIKV_EMBED_ABI_VERSION`).
 #[unsafe(no_mangle)]
@@ -483,6 +483,8 @@ pub struct TikvEmbedCtx {
     pub record_scan_stat: u8,
     pub resolved_locks_len: u8,
     pub has_keyspace_id: u8,
+    pub stale_read: u8,
+    pub replica_read: u8,
 }
 
 #[repr(C)]
@@ -588,6 +590,8 @@ unsafe fn to_fast_context<'a>(
         record_scan_stat: c.record_scan_stat != 0,
         resolved_locks_len: c.resolved_locks_len,
         has_keyspace_id: c.has_keyspace_id != 0,
+        stale_read: c.stale_read != 0,
+        replica_read: c.replica_read != 0,
         request_source,
         resource_group_name,
     })
@@ -2654,6 +2658,8 @@ mod tests {
                 record_scan_stat: 1,
                 resolved_locks_len: 1,
                 has_keyspace_id: 0,
+                stale_read: 0,
+                replica_read: 0,
             };
             let src = b"external_test";
             let rg = b"default";
