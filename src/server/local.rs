@@ -59,6 +59,10 @@ pub struct FastContext<'a> {
     pub record_scan_stat: bool,
     pub resolved_locks_len: u8,
     pub has_keyspace_id: bool,
+    /// Sets `kvrpcpb.Context.stale_read`. Only Get / BatchGet serve it.
+    pub stale_read: bool,
+    /// Sets `kvrpcpb.Context.replica_read`. Only Get / BatchGet serve it.
+    pub replica_read: bool,
     pub request_source: &'a [u8],
     pub resource_group_name: &'a [u8],
 }

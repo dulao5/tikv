@@ -139,6 +139,14 @@ pub struct LocalSnapRequest {
     pub has_epoch: bool,
     pub start_ts: Option<u64>,
     pub reject_if_transferring_leader: bool,
+    /// A stale read. It is served if `start_ts` (the read ts) is covered by
+    /// the peer's `safe_ts` or follower read cache, or by the leader lease.
+    pub stale_read: bool,
+    /// A replica (follower) read. It is served if `start_ts` (the read ts) is
+    /// covered by the peer's `safe_ts` or follower read cache
+    /// (`read_index_safe_ts`), or by the leader lease. Otherwise the caller
+    /// falls back to the async path, which does a read index.
+    pub replica_read: bool,
 }
 
 pub trait LocalReadRouter<EK>: Send + Clone

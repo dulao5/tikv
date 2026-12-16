@@ -1331,6 +1331,24 @@ where
             return None;
         }
 
+        // Stale read and replica (follower) read with a read ts are served from
+        // the local replica when the read ts is covered by its `safe_ts` or
+        // follower read cache (`read_index_safe_ts`), like
+        // `try_local_stale_read` / `try_local_follower_read` on the async path.
+        // Otherwise they try the leader lease path below, which is a valid
+        // linearizable read on a leader; on any other peer it returns `None`
+        // and the async path replies `DataIsNotReady` (stale read) or does a
+        // read index (replica read).
+        if req.stale_read || req.replica_read {
+            if let Some(read_ts) = req.start_ts.filter(|ts| *ts != 0) {
+                if let Some(snapshot) =
+                    self.try_read_local_ts_snap_fast(&mut delegate, req.stale_read, read_ts)
+                {
+                    return Some(snapshot);
+                }
+            }
+        }
+
         fail_point!("perform_read_index", |_| None);
         let force_local = (|| {
             fail_point!("perform_read_local", |_| true);
@@ -1386,6 +1404,55 @@ where
             m.local_executed_requests.inc();
             if !snap_updated {
                 m.local_executed_snapshot_cache_hit.inc();
+            }
+        });
+        maybe_tls_local_read_metrics_flush();
+        Some(snapshot)
+    }
+
+    /// The safe-ts part of [`Self::try_read_local_snap_fast`] for stale read
+    /// and replica read. Returns `None` when `read_ts` is not covered by the
+    /// peer's `safe_ts` or follower read cache.
+    fn try_read_local_ts_snap_fast(
+        &mut self,
+        delegate: &mut CachedReadDelegate<E>,
+        stale_read: bool,
+        read_ts: u64,
+    ) -> Option<RegionSnapshot<E::Snapshot>> {
+        if delegate.check_stale_read_safe(read_ts).is_err() {
+            return None;
+        }
+        let last_valid_ts = delegate.last_valid_ts;
+        // Like `try_local_stale_read`, do not use the snapshot cache.
+        let mut local_read_ctx = LocalReadContext::new(&mut self.snap_cache, None);
+        local_read_ctx.maybe_update_snapshot(delegate.get_tablet(), last_valid_ts);
+        let region = Arc::clone(&delegate.region);
+        let mut snapshot = RegionSnapshot::from_snapshot(local_read_ctx.take_snapshot()?, region);
+        // Double check in case `safe_ts` changed after the first check and
+        // before getting the snapshot.
+        if delegate.check_stale_read_safe(read_ts).is_err() {
+            return None;
+        }
+        fail_point!("after_pass_local_ts_read_check");
+        let seqno = snapshot.get_snapshot().sequence_number();
+        if let Some(observed_snap) = self.host.on_snapshot(snapshot.get_region(), read_ts, seqno) {
+            snapshot.set_observed_snapshot(observed_snap);
+        }
+        snapshot.txn_ext = Some(delegate.txn_ext.clone());
+        snapshot.bucket_meta = delegate.bucket_meta.clone();
+        snapshot.term = NonZeroU64::new(delegate.term);
+        snapshot.txn_extra_op = delegate.txn_extra_op.load();
+
+        TLS_LOCAL_READ_METRICS.with(|m| {
+            let m = m.borrow_mut();
+            m.local_received_requests.inc();
+            m.local_executed_requests.inc();
+            if stale_read {
+                m.local_received_stale_read_requests.inc();
+                m.local_executed_stale_read_requests.inc();
+            } else {
+                m.local_received_follower_read_requests.inc();
+                m.local_executed_follower_read_requests.inc();
             }
         });
         maybe_tls_local_read_metrics_flush();
@@ -2675,6 +2742,159 @@ mod tests {
     }
 
     #[test]
+    fn test_try_read_local_snap_fast_stale_and_replica_read() {
+        let store_id = 2;
+        let store_meta = Arc::new(Mutex::new(StoreMeta::new(0)));
+        let (_tmp, mut reader, _rx) =
+            new_reader("test-local-snap-fast-stale", store_id, store_meta.clone());
+
+        let mut region = metapb::Region::default();
+        region.set_id(1);
+        let prs = new_peers(store_id, vec![2, 3, 4]);
+        region.set_peers(prs.clone().into());
+        let mut epoch = metapb::RegionEpoch::default();
+        epoch.set_conf_ver(1);
+        epoch.set_version(3);
+        region.set_region_epoch(epoch);
+        // The local peer is a follower: no leader lease.
+        let follower = prs[0].clone();
+        let term = 6;
+        let read_progress = Arc::new(RegionReadProgress::new(&region, 1, 1, 1));
+        {
+            let mut meta = store_meta.lock().unwrap();
+            let delegate = ReadDelegate {
+                tag: String::new(),
+                region: Arc::new(region.clone()),
+                peer_id: follower.get_id(),
+                term,
+                applied_term: term,
+                leader_lease: None,
+                last_valid_ts: Timespec::new(0, 0),
+                txn_extra_op: Arc::new(AtomicCell::new(TxnExtraOp::Noop)),
+                txn_ext: Arc::new(TxnExt::default()),
+                read_progress: read_progress.clone(),
+                transferring_leader: Arc::new(AtomicBool::new(false)),
+                pending_remove: false,
+                wait_data: false,
+                track_ver: TrackVer::new(),
+                bucket_meta: None,
+            };
+            meta.readers.insert(1, delegate);
+        }
+        let leader_req = LocalSnapRequest {
+            region_id: 1,
+            peer_id: follower.get_id(),
+            store_id,
+            term,
+            epoch_version: 3,
+            has_epoch: true,
+            start_ts: Some(100),
+            reject_if_transferring_leader: false,
+            stale_read: false,
+            replica_read: false,
+        };
+        let stale_req = LocalSnapRequest {
+            stale_read: true,
+            ..leader_req
+        };
+        let replica_req = LocalSnapRequest {
+            replica_read: true,
+            ..leader_req
+        };
+
+        // A follower can not serve a lease read, nor a read ts above safe_ts.
+        assert!(reader.try_read_local_snap_fast(None, &leader_req).is_none());
+        assert!(reader.try_read_local_snap_fast(None, &stale_req).is_none());
+        assert!(
+            reader
+                .try_read_local_snap_fast(None, &replica_req)
+                .is_none()
+        );
+
+        // safe_ts covers the read ts: stale and replica reads are served.
+        read_progress.update_safe_ts(1, 100);
+        assert_eq!(read_progress.safe_ts(), 100);
+        let snap = reader.try_read_local_snap_fast(None, &stale_req).unwrap();
+        assert_eq!(snap.term, NonZeroU64::new(term));
+        assert!(snap.txn_ext.is_some());
+        assert!(
+            reader
+                .try_read_local_snap_fast(None, &replica_req)
+                .is_some()
+        );
+        // A lease read still can not be served.
+        assert!(reader.try_read_local_snap_fast(None, &leader_req).is_none());
+        // A read ts above safe_ts, or a missing read ts, is not served.
+        let newer = |req: LocalSnapRequest| LocalSnapRequest {
+            start_ts: Some(101),
+            ..req
+        };
+        assert!(
+            reader
+                .try_read_local_snap_fast(None, &newer(stale_req))
+                .is_none()
+        );
+        assert!(
+            reader
+                .try_read_local_snap_fast(None, &newer(replica_req))
+                .is_none()
+        );
+        let no_ts = |req: LocalSnapRequest| LocalSnapRequest {
+            start_ts: None,
+            ..req
+        };
+        assert!(
+            reader
+                .try_read_local_snap_fast(None, &no_ts(stale_req))
+                .is_none()
+        );
+        assert!(
+            reader
+                .try_read_local_snap_fast(None, &no_ts(replica_req))
+                .is_none()
+        );
+
+        // The follower read cache covers the read ts.
+        read_progress.update_read_index_safe_ts(200);
+        let at_200 = |req: LocalSnapRequest| LocalSnapRequest {
+            start_ts: Some(200),
+            ..req
+        };
+        assert!(
+            reader
+                .try_read_local_snap_fast(None, &at_200(replica_req))
+                .is_some()
+        );
+        assert!(
+            reader
+                .try_read_local_snap_fast(None, &at_200(stale_req))
+                .is_some()
+        );
+
+        // Epoch mismatch is still rejected.
+        assert!(
+            reader
+                .try_read_local_snap_fast(
+                    None,
+                    &LocalSnapRequest {
+                        epoch_version: 4,
+                        ..stale_req
+                    },
+                )
+                .is_none()
+        );
+        // wait_data rejects the read.
+        {
+            let mut meta = store_meta.lock().unwrap();
+            meta.readers
+                .get_mut(&1)
+                .unwrap()
+                .update(Progress::WaitData(true));
+        }
+        assert!(reader.try_read_local_snap_fast(None, &stale_req).is_none());
+    }
+
+    #[test]
     fn test_try_read_local_snap_fast() {
         let store_id = 2;
         let store_meta = Arc::new(Mutex::new(StoreMeta::new(0)));
@@ -2701,6 +2921,8 @@ mod tests {
             has_epoch: true,
             start_ts: Some(100),
             reject_if_transferring_leader: false,
+            stale_read: false,
+            replica_read: false,
         };
 
         // Unregistered region returns None.
